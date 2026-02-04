@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Saku_Archi 3D 뷰어</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        
+        body { margin: 0; overflow: hidden; font-family: 'Inter', sans-serif; background-color: #fff; color: #000; }
+        #canvas-container { width: 100vw; height: 100vh; background-color: #ffffff; }
+        
+        .start-screen {
+            position: absolute; inset: 0; z-index: 50;
+            background-color: #fff; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; transition: opacity 0.5s ease;
+        }
+
+        .option-card {
+            background: #fff; border: 1px solid #eee; transition: all 0.25s ease;
+            cursor: pointer; display: flex; flex-direction: column; align-items: center;
+            justify-content: center; width: 160px; height: 190px; border-radius: 8px;
+        }
+
+        .option-card:hover { border-color: #000; transform: translateY(-3px); box-shadow: 0 10px 20px rgba(0,0,0,0.05); }
+
+        .ui-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; display: none; }
+        .ui-element { pointer-events: auto; }
+        
+        .loading-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.95); display: none; justify-content: center;
+            align-items: center; color: black; flex-direction: column; z-index: 100;
+        }
+
+        /* Outline Slider Customization */
+        input[type=range] {
+            accent-color: #000;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Start Screen -->
+    <div id="startScreen" class="start-screen px-4 text-center">
+        <h1 class="text-4xl font-light tracking-[0.3em] mb-12 uppercase text-black">Saku_Archi</h1>
+        <div class="flex flex-col md:flex-row gap-6">
+            <div onclick="loadSample()" class="option-card group">
+                <div class="w-10 h-10 mb-4 flex items-center justify-center border border-dashed border-gray-300 group-hover:border-black rounded-full transition-colors">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-gray-400 group-hover:text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                    </svg>
+                </div>
+                <h2 class="text-xs font-bold mb-1">기본 샘플</h2>
+                <p class="text-[10px] text-gray-400 uppercase">model.glb</p>
+            </div>
+
+            <label for="fileInput" class="option-card group">
+                <div class="w-10 h-10 mb-4 flex items-center justify-center bg-black rounded-full">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                </div>
+                <h2 class="text-xs font-bold mb-1">내 컴퓨터</h2>
+                <p class="text-[10px] text-gray-400 uppercase">File Upload</p>
+                <input type="file" id="fileInput" accept=".glb,.gltf" class="hidden"/>
+            </label>
+        </div>
+        <p class="mt-12 text-[9px] text-gray-300 uppercase tracking-[0.5em] font-medium">Visualization Studio</p>
+    </div>
+
+    <!-- UI Overlay (Appears when model is loaded) -->
+    <div id="uiOverlay" class="ui-overlay p-6">
+        <!-- Top Right Close Button -->
+        <button onclick="resetToStart()" class="ui-element absolute top-6 right-6 w-10 h-10 flex items-center justify-center bg-white border border-black/5 rounded-full shadow-lg hover:bg-black hover:text-white transition-all duration-300">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+        </button>
+
+        <!-- Left Controls -->
+        <div class="flex flex-col gap-4 max-w-xs">
+            <!-- Info & Rendering Mode -->
+            <div class="ui-element bg-white/90 backdrop-blur-xl p-5 rounded-2xl border border-black/5 shadow-2xl space-y-4">
+                <div>
+                    <h1 class="text-[10px] font-bold opacity-30 uppercase tracking-widest mb-1">Active File</h1>
+                    <p id="fileName" class="text-xs font-semibold truncate">Model Name</p>
+                </div>
+                
+                <div class="pt-4 border-t border-black/5">
+                    <h1 class="text-[10px] font-bold opacity-30 uppercase tracking-widest mb-3">Rendering Mode</h1>
+                    <div class="flex gap-2">
+                        <button id="modeStandard" onclick="setRenderMode('standard')" class="flex-1 py-1.5 text-[10px] font-bold rounded border border-black bg-black text-white transition-all">STANDARD</button>
+                        <button id="modeWhite" onclick="setRenderMode('white')" class="flex-1 py-1.5 text-[10px] font-bold rounded border border-black/10 text-gray-400 hover:border-black hover:text-black transition-all">WHITE</button>
+                    </div>
+                </div>
+
+                <div class="pt-4 border-t border-black/5">
+                    <h1 class="text-[10px] font-bold opacity-30 uppercase tracking-widest mb-3">Outline Thickness</h1>
+                    <input type="range" id="outlineSlider" min="0" max="0.05" step="0.001" value="0" class="w-full h-1 bg-gray-100 rounded-lg appearance-none cursor-pointer">
+                    <div class="flex justify-between text-[9px] text-gray-400 mt-2 font-bold uppercase">
+                        <span>Min</span>
+                        <span>Max</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Interaction Help -->
+            <div class="ui-element bg-black/5 backdrop-blur-sm p-3 rounded-lg text-[9px] text-gray-400 uppercase tracking-widest font-bold leading-relaxed">
+                Click: Focus & Rotate<br>
+                Right Click: Pan<br>
+                Scroll: Zoom
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading -->
+    <div id="loading" class="loading-overlay">
+        <div class="w-16 h-[2px] bg-gray-100 relative overflow-hidden">
+            <div class="absolute inset-0 bg-black animate-[pan_1s_infinite]"></div>
+        </div>
+        <p class="mt-4 text-[9px] uppercase tracking-[0.4em] font-bold text-gray-400">Processing Scene</p>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script>
+        let scene, camera, renderer, controls, currentModel, outlineGroup;
+        let originalMaterials = new Map();
+        const whiteMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+        
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        
+        const container = document.getElementById('canvas-container');
+        const fileInput = document.getElementById('fileInput');
+        const loading = document.getElementById('loading');
+        const uiOverlay = document.getElementById('uiOverlay');
+        const startScreen = document.getElementById('startScreen');
+        const fileNameDisplay = document.getElementById('fileName');
+        const outlineSlider = document.getElementById('outlineSlider');
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.set(12, 12, 12);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.setClearColor(0xffffff);
+            
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.0;
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            // Lights - Enhanced for better materials
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+
+            const mainLight = new THREE.DirectionalLight(0xffffff, 1.2);
+            mainLight.position.set(20, 40, 20);
+            mainLight.castShadow = true;
+            scene.add(mainLight);
+
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0xaaaaaa, 0.5);
+            scene.add(hemiLight);
+
+            // Removed GridHelper as requested
+
+            renderer.domElement.addEventListener('mousedown', onMouseDown, false);
+            outlineSlider.addEventListener('input', updateOutline);
+
+            animate();
+        }
+
+        function onMouseDown(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            if (currentModel) {
+                const intersects = raycaster.intersectObject(currentModel, true);
+                if (intersects.length > 0) {
+                    controls.target.lerp(intersects[0].point, 0.2);
+                    controls.update();
+                }
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        function setRenderMode(mode) {
+            const stdBtn = document.getElementById('modeStandard');
+            const whiteBtn = document.getElementById('modeWhite');
+
+            if (!currentModel) return;
+
+            if (mode === 'white') {
+                currentModel.traverse(node => {
+                    if (node.isMesh) node.material = whiteMaterial;
+                });
+                whiteBtn.classList.replace('text-gray-400', 'text-white');
+                whiteBtn.classList.replace('bg-transparent', 'bg-black');
+                whiteBtn.classList.replace('border-black/10', 'border-black');
+                
+                stdBtn.classList.replace('text-white', 'text-gray-400');
+                stdBtn.classList.replace('bg-black', 'bg-transparent');
+                stdBtn.classList.replace('border-black', 'border-black/10');
+            } else {
+                currentModel.traverse(node => {
+                    if (node.isMesh && originalMaterials.has(node)) {
+                        node.material = originalMaterials.get(node);
+                    }
+                });
+                stdBtn.classList.replace('text-gray-400', 'text-white');
+                stdBtn.classList.replace('bg-transparent', 'bg-black');
+                stdBtn.classList.replace('border-black/10', 'border-black');
+
+                whiteBtn.classList.replace('text-white', 'text-gray-400');
+                whiteBtn.classList.replace('bg-black', 'bg-transparent');
+                whiteBtn.classList.replace('border-black', 'border-black/10');
+            }
+        }
+
+        function updateOutline() {
+            const thickness = parseFloat(outlineSlider.value);
+            if (!currentModel) return;
+
+            currentModel.traverse(node => {
+                if (node.name === "OUTLINE_MESH") {
+                    node.visible = thickness > 0;
+                    if (thickness > 0) node.scale.set(1 + thickness, 1 + thickness, 1 + thickness);
+                }
+            });
+        }
+
+        function createOutline(model) {
+            const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+            
+            model.traverse(node => {
+                if (node.isMesh && node.name !== "OUTLINE_MESH") {
+                    const outlineMesh = node.clone();
+                    outlineMesh.name = "OUTLINE_MESH";
+                    outlineMesh.material = outlineMaterial;
+                    outlineMesh.visible = false;
+                    node.add(outlineMesh);
+                }
+            });
+        }
+
+        function showViewer(name) {
+            startScreen.style.opacity = '0';
+            setTimeout(() => {
+                startScreen.classList.add('hidden');
+                uiOverlay.style.display = 'block';
+                fileNameDisplay.textContent = name;
+            }, 400);
+        }
+
+        function resetToStart() {
+            if (currentModel) scene.remove(currentModel);
+            currentModel = null;
+            originalMaterials.clear();
+            outlineSlider.value = 0;
+            startScreen.classList.remove('hidden');
+            setTimeout(() => { startScreen.style.opacity = '1'; }, 10);
+            uiOverlay.style.display = 'none';
+        }
+
+        const loadModel = (source, isFile = false) => {
+            loading.style.display = 'flex';
+            const loader = new THREE.GLTFLoader();
+
+            const processModel = (gltf) => {
+                if (currentModel) scene.remove(currentModel);
+                currentModel = gltf.scene;
+                
+                originalMaterials.clear();
+                currentModel.traverse(node => {
+                    if (node.isMesh) {
+                        originalMaterials.set(node, node.material);
+                        node.castShadow = true;
+                        node.receiveShadow = true;
+                    }
+                });
+
+                createOutline(currentModel);
+                
+                const box = new THREE.Box3().setFromObject(currentModel);
+                const center = box.getCenter(new THREE.Vector3());
+                const size = box.getSize(new THREE.Vector3());
+                
+                controls.target.copy(center); 
+                const maxDim = Math.max(size.x, size.y, size.z);
+                const fov = camera.fov * (Math.PI / 180);
+                let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * 2;
+                
+                camera.position.set(center.x + cameraZ/1.2, center.y + cameraZ/1.2, center.z + cameraZ/1.2);
+                camera.lookAt(center);
+                controls.update();
+                
+                scene.add(currentModel);
+                loading.style.display = 'none';
+                setRenderMode('standard');
+            };
+
+            if (isFile) {
+                const reader = new FileReader();
+                reader.readAsArrayBuffer(source);
+                reader.onload = (e) => {
+                    loader.parse(e.target.result, '', processModel, (err) => {
+                        console.error(err);
+                        loading.style.display = 'none';
+                    });
+                };
+            } else {
+                loader.load(source, processModel, undefined, (err) => {
+                    loading.style.display = 'none';
+                    resetToStart();
+                });
+            }
+        };
+
+        function loadSample() {
+            showViewer('model.glb');
+            loadModel('model.glb');
+        }
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            showViewer(file.name);
+            loadModel(file, true);
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.onload = init;
+    </script>
+</body>
+</html>
